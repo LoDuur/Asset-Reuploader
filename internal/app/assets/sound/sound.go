@@ -11,14 +11,13 @@ import (
 
 	"github.com/kartFr/Asset-Reuploader/internal/app/assets/shared/assetutils"
 	"github.com/kartFr/Asset-Reuploader/internal/app/assets/shared/clientutils"
+	"github.com/kartFr/Asset-Reuploader/internal/app/assets/shared/permissions"
 	"github.com/kartFr/Asset-Reuploader/internal/app/assets/shared/uploaderror"
 	"github.com/kartFr/Asset-Reuploader/internal/app/context"
 	"github.com/kartFr/Asset-Reuploader/internal/app/request"
 	"github.com/kartFr/Asset-Reuploader/internal/app/response"
 	"github.com/kartFr/Asset-Reuploader/internal/atomicarray"
-	"github.com/kartFr/Asset-Reuploader/internal/color"
 	"github.com/kartFr/Asset-Reuploader/internal/retry"
-	"github.com/kartFr/Asset-Reuploader/internal/roblox"
 	"github.com/kartFr/Asset-Reuploader/internal/roblox/assetdelivery"
 	"github.com/kartFr/Asset-Reuploader/internal/roblox/assets"
 	"github.com/kartFr/Asset-Reuploader/internal/roblox/develop"
@@ -31,6 +30,14 @@ import (
 const assetTypeID int32 = 3
 
 var ErrUnauthorized = errors.New("authentication required to access asset")
+
+func newPermissionRequest(universeID int64, userIDs []int64) assets.PermissionRequest {
+	if len(userIDs) > 0 {
+		return assetutils.NewPermissionBody("User", userIDs)
+	}
+
+	return assetutils.NewPermissionBody("Universe", []int64{universeID})
+}
 
 func MoveValueToTop[T comparable](arr *atomicarray.AtomicArray[T], value T) {
 	arr.Update(func(currentArray []T) []T {
@@ -83,8 +90,7 @@ func Reupload(ctx *context.Context, r *request.Request) {
 	creatorMutexMap := shardedmap.New[*sync.RWMutex]()
 
 	uploadQueue := taskqueue.New[int64](time.Minute, 120)
-	permissionQueue := taskqueue.New[*assets.PermissionResponse](time.Minute, 60)
-	permissionRequest := assetutils.NewPermissionBodyFromIds([]int64{r.UniverseID})
+	grantPermission := permissions.NewGranter(ctx, newPermissionRequest(r.UniverseID, r.PermissionUserIDs))
 
 	logger.Println("Reuploading sounds...")
 
@@ -97,46 +103,6 @@ func Reupload(ctx *context.Context, r *request.Request) {
 	newUploadError := func(m string, assetInfo *develop.AssetInfo, err any) {
 		newValue := idsProcessed.Add(1)
 		logger.Error(uploaderror.New(int(newValue), idsToUpload, m, assetInfo, err))
-	}
-
-	grantPermissions := func(newID int64) (*assets.PermissionResponse, error) {
-		permissionsClient, _ := roblox.NewClient("")
-		permissionsClient.Cookie = client.Cookie
-		permissionsClient.SetToken(client.GetToken())
-
-		permissionHandler, err := assets.NewUpdatePermissionsHandler(client, newID, permissionRequest)
-		if err != nil {
-			return nil, err
-		}
-
-		res := <-permissionQueue.QueueTask(func() (*assets.PermissionResponse, error) {
-			return retry.Do(
-				retry.NewOptions(retry.Tries(3)),
-				func(try int) (*assets.PermissionResponse, error) {
-					pauseController.WaitIfPaused()
-					if try > 1 {
-						uploadQueue.Limiter.Wait()
-					}
-
-					permissionReponse, err := permissionHandler()
-					if err == nil {
-						return permissionReponse, nil
-					}
-
-					if err == assets.UpdatePermissionErrors.ErrNotAuthenticated {
-						return nil, &retry.ExitRetry{Err: err}
-					} else {
-						switch err.(type) {
-						case *net.OpError, *net.DNSError:
-							permissionQueue.Limiter.Decrement()
-						}
-					}
-
-					return nil, &retry.ContinueRetry{Err: err}
-				},
-			)
-		})
-		return res.Result, res.Error
 	}
 
 	uploadAsset := func(wg *sync.WaitGroup, assetInfo *develop.AssetInfo, location string) {
@@ -202,21 +168,7 @@ func Reupload(ctx *context.Context, r *request.Request) {
 			NewID: newID,
 		})
 
-		if _, err = grantPermissions(newID); err != nil {
-			message := fmt.Sprintf(">> %s(%d) failed to grant permission: ", assetInfo.Name, newID) + err.Error()
-			if pauseController.IsPaused {
-				color.Error.Fprintln(logger.History, message)
-			} else {
-				logger.Error(message)
-			}
-		} else {
-			message := fmt.Sprintf(">> %s(%d) granted permission", assetInfo.Name, newID)
-			if pauseController.IsPaused {
-				color.Info.Fprintln(logger.History, message)
-			} else {
-				logger.Info(message)
-			}
-		}
+		grantPermission(assetInfo, newID)
 	}
 
 	getCreatorPlaceCache := func(creatorID int64, creatorType string) (*atomicarray.AtomicArray[int64], error) {

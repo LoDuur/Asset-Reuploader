@@ -1,3 +1,7 @@
+# [1.7.5](https://github.com/LoDuur/Asset-Reuploader/releases/tag/1.7.5) - December 1st, 2026
+- Sound and Animation tabs can now give access to multiple Roblox users (comma separated user IDs, 0 = default).
+- Fixed permission grants sending an empty body when retried.
+
 # [1.4.1](https://github.com/kartFr/Asset-Reuploader/releases/tag/1.4.1) - September 15th, 2025
 - Got rid of atomic writing (very naive to put that in lmaooo)
 - (actually) Fixed mesh changing colors.

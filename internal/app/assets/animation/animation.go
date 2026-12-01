@@ -11,6 +11,7 @@ import (
 
 	"github.com/kartFr/Asset-Reuploader/internal/app/assets/shared/assetutils"
 	"github.com/kartFr/Asset-Reuploader/internal/app/assets/shared/clientutils"
+	"github.com/kartFr/Asset-Reuploader/internal/app/assets/shared/permissions"
 	"github.com/kartFr/Asset-Reuploader/internal/app/assets/shared/uploaderror"
 	"github.com/kartFr/Asset-Reuploader/internal/app/context"
 	"github.com/kartFr/Asset-Reuploader/internal/app/request"
@@ -131,6 +132,11 @@ func Reupload(ctx *context.Context, r *request.Request) {
 		}
 	}
 
+	var grantPermission func(assetInfo *develop.AssetInfo, newID int64)
+	if len(r.PermissionUserIDs) > 0 {
+		grantPermission = permissions.NewGranter(ctx, assetutils.NewPermissionBody("User", r.PermissionUserIDs))
+	}
+
 	groupGameQueue := taskqueue.New[*games.GamesResponse](time.Second*5, 8)
 	userGameQueue := taskqueue.New[*games.GamesResponse](time.Second*5, 8)
 
@@ -243,6 +249,10 @@ func Reupload(ctx *context.Context, r *request.Request) {
 			OldID: assetInfo.ID,
 			NewID: newID,
 		})
+
+		if grantPermission != nil {
+			grantPermission(assetInfo, newID)
+		}
 	}
 
 	getCreatorPlaceCache := func(creatorID int64, creatorType string) (*atomicarray.AtomicArray[int64], error) {

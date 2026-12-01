@@ -47,7 +47,8 @@ type Request = {
 	pluginVersion: string,   
 	assetType: string,       
 	exportJson: boolean,     
-	isGroup: boolean     
+	isGroup: boolean,
+	permissionUserIds: { number }
 }
 
 local function scriptInjectionEnabled()
@@ -82,7 +83,7 @@ function getGameInfo(): (boolean, number, number)
     return isGroup, creatorInfo.CreatorTargetId, placeId
 end
 
-return function(plugin: Plugin, ui: UiLibrary.Ui, filterOptions: AssetIdFilter.FilterOptions, assetType: "Animation" | "Sound" | "Mesh", placeArray: { number }?)
+return function(plugin: Plugin, ui: UiLibrary.Ui, filterOptions: AssetIdFilter.FilterOptions, assetType: "Animation" | "Sound" | "Mesh", placeArray: { number }?, permissionUserIds: { number }?)
     if busy then
         ui:Notify("Notification", "Plugin is busy.")
         return 
@@ -151,7 +152,8 @@ return function(plugin: Plugin, ui: UiLibrary.Ui, filterOptions: AssetIdFilter.F
         ids = idArray,
         placeId = placeId,
         defaultPlaceIds = placeArray or {},
-        exportJson = plugin:GetSetting("ExportJSON")
+        exportJson = plugin:GetSetting("ExportJSON"),
+        permissionUserIds = permissionUserIds or {}
     }
     
     local success, statusCode = connection:Send("/reupload", HttpService:JSONEncode(request))
